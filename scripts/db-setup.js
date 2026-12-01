@@ -297,9 +297,14 @@ async function setup() {
       folder_id UUID REFERENCES folders(id) ON DELETE CASCADE,
       recipient_email TEXT NOT NULL,
       permission TEXT NOT NULL DEFAULT 'view',
+      recipient_user_id TEXT,
+      invite_token TEXT,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `)
+  await pool.query('ALTER TABLE workspace_shares ADD COLUMN IF NOT EXISTS recipient_user_id TEXT')
+  await pool.query('ALTER TABLE workspace_shares ADD COLUMN IF NOT EXISTS invite_token TEXT')
+  await pool.query('CREATE INDEX IF NOT EXISTS idx_workspace_shares_recipient_user ON workspace_shares (recipient_user_id)')
   await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_workspace_shares_unique ON workspace_shares (owner_id, COALESCE(folder_id, '00000000-0000-0000-0000-000000000000'::uuid), recipient_email)`)
   await pool.query('CREATE INDEX IF NOT EXISTS idx_workspace_shares_recipient ON workspace_shares (recipient_email)')
   await pool.query('CREATE INDEX IF NOT EXISTS idx_workspace_shares_owner ON workspace_shares (owner_id)')

@@ -1,9 +1,15 @@
 import type { NextApiRequest, NextApiResponse } from 'next'
 import { auth } from '../../../lib/auth'
-import { deleteShare, getShareById, getSharedContents } from '../../../lib/workspaceShares'
+import {
+  claimShareWithToken,
+  deleteShare,
+  getShareById,
+  getSharedContents,
+} from '../../../lib/workspaceShares'
 
 /**
- * GET    /api/shares/:id -> share info + read-only contents (recipient or owner)
+ * GET    /api/shares/:id[?invite=token] -> share info + read-only contents
+ *        (owner, bound recipient, or invitee accepting with the emailed token)
  * DELETE /api/shares/:id -> owner revokes, or recipient removes it from their list
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -18,10 +24,21 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(400).json({ error: 'Invalid share ID' })
   }
 
-  const share = await getShareById(id).catch(() => undefined)
+  let share = await getShareById(id).catch(() => undefined)
+  const invite = typeof req.query.invite === 'string' ? req.query.invite : ''
+
+  if (share && !share.recipient_user_id && invite && user.email && share.owner_id !== user.id) {
+    const claimed = await claimShareWithToken({
+      shareId: share.id,
+      token: invite,
+      userId: user.id,
+      userEmail: user.email,
+    }).catch(() => false)
+    if (claimed) share = await getShareById(id).catch(() => undefined)
+  }
+
   const isOwner = !!share && share.owner_id === user.id
-  const isRecipient =
-    !!share && !!user.email && share.recipient_email === user.email.trim().toLowerCase()
+  const isRecipient = !!share && share.recipient_user_id === user.id
 
   if (!share || (!isOwner && !isRecipient)) {
     return res.status(404).json({ error: 'Share not found' })

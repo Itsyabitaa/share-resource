@@ -5,6 +5,7 @@ import { rateLimit } from '../../../lib/rateLimit'
 import { sendWorkspaceShareEmail } from '../../../lib/email'
 import { publicSiteOrigin } from '../../../lib/shareMarkdown'
 import {
+  claimVerifiedInvites,
   createShare,
   listIncomingShares,
   listOutgoingShares,
@@ -25,9 +26,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
   if (req.method === 'GET') {
     try {
+      await claimVerifiedInvites(user.id).catch((error) => {
+        console.error('Claiming verified invites failed:', error)
+      })
       const [outgoing, incoming] = await Promise.all([
         listOutgoingShares(user.id),
-        user.email ? listIncomingShares(user.email) : Promise.resolve([]),
+        listIncomingShares(user.id),
       ])
       return res.status(200).json({ outgoing, incoming })
     } catch (error) {
@@ -61,20 +65,22 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
 
     try {
+      const recipient = await getUserByEmail(email).catch(() => undefined)
       const { share, created } = await createShare({
         ownerId: user.id,
         folderId,
         recipientEmail: email,
+        recipientUserId: recipient?.id ?? null,
       })
+      const inviteUrl = `${publicSiteOrigin()}/shared/${share.id}?invite=${share.invite_token}`
 
       let emailSent = false
       if (created) {
-        const recipient = await getUserByEmail(email).catch(() => undefined)
         const result = await sendWorkspaceShareEmail({
           to: email,
           ownerName: user.name?.trim() || user.email || 'An md-nest user',
           scopeLabel: share.folder_name ? `the folder "${share.folder_name}"` : 'their workspace',
-          url: `${publicSiteOrigin()}/shared/${share.id}`,
+          url: inviteUrl,
           isRegistered: !!recipient,
         }).catch((error) => {
           console.error('Share email failed:', error)
@@ -83,7 +89,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         emailSent = result.ok
       }
 
-      return res.status(created ? 201 : 200).json({ share, created, emailSent })
+      return res.status(created ? 201 : 200).json({ share, created, emailSent, inviteUrl })
     } catch (error) {
       console.error('Error creating share:', error)
       return res.status(500).json({ error: 'Failed to share' })

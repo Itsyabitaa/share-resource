@@ -34,6 +34,7 @@ export default function SharedSpacePage() {
   const { apiPath, sitePath } = useAppPaths()
   const router = useRouter()
   const shareId = typeof router.query.id === 'string' ? router.query.id : null
+  const invite = typeof router.query.invite === 'string' ? router.query.invite : ''
 
   const [share, setShare] = useState<ShareInfo | null>(null)
   const [isOwner, setIsOwner] = useState(false)
@@ -45,14 +46,16 @@ export default function SharedSpacePage() {
 
   useEffect(() => {
     if (!isPending && !session && shareId) {
-      router.push(`${sitePath('/login')}?redirect=${encodeURIComponent(`/shared/${shareId}`)}`)
+      const back = `/shared/${shareId}${invite ? `?invite=${encodeURIComponent(invite)}` : ''}`
+      router.push(`${sitePath('/login')}?redirect=${encodeURIComponent(back)}`)
     }
-  }, [session, isPending, shareId, router, sitePath])
+  }, [session, isPending, shareId, invite, router, sitePath])
 
   useEffect(() => {
     if (!session?.user || !shareId) return
     setStatus('loading')
-    fetch(apiPath(`/shares/${shareId}`))
+    const query = invite ? `?invite=${encodeURIComponent(invite)}` : ''
+    fetch(apiPath(`/shares/${shareId}${query}`))
       .then(async (res) => {
         if (!res.ok) {
           setStatus('missing')
@@ -64,8 +67,13 @@ export default function SharedSpacePage() {
         setFolders(data.folders || [])
         setFiles(data.files || [])
         setStatus('ready')
+        if (invite) {
+          // Invite accepted; drop the token from the address bar.
+          router.replace(sitePath(`/shared/${shareId}`), undefined, { shallow: true })
+        }
       })
       .catch(() => setStatus('missing'))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session?.user?.id, shareId, apiPath])
 
   const folderNames = useMemo(
@@ -108,7 +116,8 @@ export default function SharedSpacePage() {
         <p className="composer-kicker">Shared</p>
         <h1 className="page-title">Not available</h1>
         <p className="page-subtitle">
-          This share doesn't exist, was revoked, or was sent to a different email address than the one you're signed in with.
+          This share doesn't exist or was revoked, or it was sent to a different email address than the one you're
+          signed in with. If you were invited, open the link from your invitation email while signed in with that address.
         </p>
         <Link href={sitePath('/shared')} className="header-btn">Shared with me</Link>
       </div>

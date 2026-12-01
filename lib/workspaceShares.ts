@@ -1,3 +1,4 @@
+import { randomBytes, timingSafeEqual } from 'crypto'
 import sql from './neonClient'
 import { canAccessFile, isFileExpired, type FileRecord } from './dbSchema'
 import { isFileRemoved } from './moderation'
@@ -12,6 +13,12 @@ import { isFileRemoved } from './moderation'
  *
  * Recipients can open private documents covered by a share, but only the owner
  * can edit, move, or delete them.
+ *
+ * Email/password sign-up does not verify addresses, so access is never granted
+ * by email match alone. A share is bound to a user account (recipient_user_id):
+ *   - immediately, when the invitee already has an account, or
+ *   - when the invitee opens the emailed invite link (secret token) while signed
+ *     in with that address, or signs in with a verified (e.g. Google) email.
  */
 
 export type ShareScope = 'workspace' | 'folder'
@@ -24,6 +31,8 @@ export type WorkspaceShare = {
   recipient_email: string
   recipient_name: string | null
   recipient_registered: boolean
+  accepted: boolean
+  invite_token: string
   created_at: string
 }
 
@@ -59,9 +68,14 @@ export function ensureWorkspaceSharesTable() {
           folder_id UUID REFERENCES folders(id) ON DELETE CASCADE,
           recipient_email TEXT NOT NULL,
           permission TEXT NOT NULL DEFAULT 'view',
+          recipient_user_id TEXT,
+          invite_token TEXT,
           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
       `
+      await sql`ALTER TABLE workspace_shares ADD COLUMN IF NOT EXISTS recipient_user_id TEXT`
+      await sql`ALTER TABLE workspace_shares ADD COLUMN IF NOT EXISTS invite_token TEXT`
+      await sql`CREATE INDEX IF NOT EXISTS idx_workspace_shares_recipient_user ON workspace_shares (recipient_user_id)`
       // One share per (owner, scope, recipient). COALESCE lets the unique index
       // treat "whole workspace" (NULL folder) as a single value.
       await sql`
@@ -90,11 +104,14 @@ export async function createShare(options: {
   ownerId: string
   folderId: string | null
   recipientEmail: string
+  /** Set when the invitee already has an account: the share binds to it at once. */
+  recipientUserId?: string | null
 }): Promise<{ share: WorkspaceShare; created: boolean }> {
   await ensureWorkspaceSharesTable()
+  const token = randomBytes(24).toString('hex')
   const inserted = await sql`
-    INSERT INTO workspace_shares (owner_id, folder_id, recipient_email)
-    VALUES (${options.ownerId}, ${options.folderId}, ${options.recipientEmail})
+    INSERT INTO workspace_shares (owner_id, folder_id, recipient_email, recipient_user_id, invite_token)
+    VALUES (${options.ownerId}, ${options.folderId}, ${options.recipientEmail}, ${options.recipientUserId ?? null}, ${token})
     ON CONFLICT DO NOTHING
     RETURNING id
   `
@@ -121,6 +138,8 @@ export async function listOutgoingShares(ownerId: string): Promise<WorkspaceShar
       s.recipient_email,
       u.name AS recipient_name,
       (u.id IS NOT NULL) AS recipient_registered,
+      (s.recipient_user_id IS NOT NULL) AS accepted,
+      s.invite_token,
       s.created_at::text AS created_at
     FROM workspace_shares s
     LEFT JOIN folders f ON f.id = s.folder_id
@@ -131,9 +150,58 @@ export async function listOutgoingShares(ownerId: string): Promise<WorkspaceShar
   return rows as WorkspaceShare[]
 }
 
-export async function listIncomingShares(userEmail: string): Promise<IncomingShare[]> {
+/**
+ * Bind pending invites to this account when its email is verified by the auth
+ * provider (e.g. Google sign-in). Unverified accounts must use the invite link.
+ */
+export async function claimVerifiedInvites(userId: string) {
   await ensureWorkspaceSharesTable()
-  const email = userEmail.trim().toLowerCase()
+  await sql`
+    UPDATE workspace_shares s
+    SET recipient_user_id = u.id
+    FROM "user" u
+    WHERE u.id = ${userId}
+      AND u."emailVerified" = true
+      AND s.recipient_user_id IS NULL
+      AND s.recipient_email = LOWER(u.email)
+      AND s.owner_id <> u.id
+  `
+}
+
+/** Accept a pending invite using the token from the emailed link. */
+export async function claimShareWithToken(options: {
+  shareId: string
+  token: string
+  userId: string
+  userEmail: string
+}): Promise<boolean> {
+  await ensureWorkspaceSharesTable()
+  const rows = await sql`
+    SELECT invite_token, recipient_email, recipient_user_id, owner_id
+    FROM workspace_shares WHERE id = ${options.shareId}
+  `
+  const row = rows[0] as
+    | { invite_token: string | null; recipient_email: string; recipient_user_id: string | null; owner_id: string }
+    | undefined
+  if (!row || !row.invite_token) return false
+  if (row.recipient_user_id) return row.recipient_user_id === options.userId
+  if (row.owner_id === options.userId) return false
+  if (row.recipient_email !== options.userEmail.trim().toLowerCase()) return false
+
+  const expected = Buffer.from(row.invite_token)
+  const given = Buffer.from(options.token)
+  if (expected.length !== given.length || !timingSafeEqual(expected, given)) return false
+
+  const updated = await sql`
+    UPDATE workspace_shares SET recipient_user_id = ${options.userId}
+    WHERE id = ${options.shareId} AND recipient_user_id IS NULL
+    RETURNING id
+  `
+  return updated.length > 0
+}
+
+export async function listIncomingShares(userId: string): Promise<IncomingShare[]> {
+  await ensureWorkspaceSharesTable()
   const rows = await sql`
     SELECT
       s.id,
@@ -146,7 +214,7 @@ export async function listIncomingShares(userEmail: string): Promise<IncomingSha
     FROM workspace_shares s
     JOIN "user" o ON o.id = s.owner_id
     LEFT JOIN folders f ON f.id = s.folder_id
-    WHERE s.recipient_email = ${email}
+    WHERE s.recipient_user_id = ${userId}
     ORDER BY s.created_at DESC
   `
   return rows as IncomingShare[]
@@ -163,13 +231,16 @@ export async function getShareById(id: string) {
       s.folder_id,
       f.name AS folder_name,
       s.recipient_email,
+      s.recipient_user_id,
       s.created_at::text AS created_at
     FROM workspace_shares s
     JOIN "user" o ON o.id = s.owner_id
     LEFT JOIN folders f ON f.id = s.folder_id
     WHERE s.id = ${id}
   `
-  return rows[0] as (IncomingShare & { recipient_email: string }) | undefined
+  return rows[0] as
+    | (IncomingShare & { recipient_email: string; recipient_user_id: string | null })
+    | undefined
 }
 
 export async function deleteShare(id: string) {
@@ -231,8 +302,7 @@ export async function hasSharedAccess(
   const rows = await sql`
     SELECT 1
     FROM workspace_shares s
-    JOIN "user" u ON LOWER(u.email) = s.recipient_email
-    WHERE u.id = ${userId}
+    WHERE s.recipient_user_id = ${userId}
       AND s.owner_id = ${String(file.user_id)}
       AND (s.folder_id IS NULL OR s.folder_id = ${file.folder_id ?? null})
     LIMIT 1
