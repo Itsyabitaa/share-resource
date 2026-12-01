@@ -17,6 +17,7 @@ md-nest folders can be nested (a folder inside a folder). The connector also has
 - `list_mdnest_folders` lists folders as a tree with ids. `create_mdnest_folder` makes one; pass `parent_folder_id` to nest it.
 - `share_to_mdnest` accepts `folder_id` to save the document into a folder.
 - `share_mdnest_with_person` gives someone read-only access by email. With `scope: "folder"` plus `folder_id`, they get that folder and everything nested in it. With `scope: "workspace"`, they get every document the user owns, private ones included. Use `workspace` only when the user clearly asks to share everything. If you are unsure which folder they mean, call `list_mdnest_folders` and ask.
+- `mdnest_folder_link` manages a folder's shareable link. Actions: `get`, `enable`, `reset` (the old link stops working), `disable`. Anyone with the link can view the folder, its subfolders and every document inside, without signing in. Only create a link when the user asks for one.
 - `list_mdnest_shares` shows who has access to what. `revoke_mdnest_share` removes access.
 
 When you share with a person, reply with who now has access to what. If the result includes an invite link, pass it on: the person opens it while signed in with that email to get access.
