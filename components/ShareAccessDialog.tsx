@@ -8,6 +8,8 @@ type OutgoingShare = {
   recipient_email: string
   recipient_name: string | null
   recipient_registered: boolean
+  accepted: boolean
+  invite_token: string
   created_at: string
 }
 
@@ -20,7 +22,7 @@ type Props = {
 
 export default function ShareAccessDialog({ open, onClose, folder }: Props) {
   const { colors } = useTheme()
-  const { apiPath } = useAppPaths()
+  const { apiPath, sitePath } = useAppPaths()
   const [shares, setShares] = useState<OutgoingShare[]>([])
   const [email, setEmail] = useState('')
   const [busy, setBusy] = useState(false)
@@ -28,6 +30,20 @@ export default function ShareAccessDialog({ open, onClose, folder }: Props) {
   const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
 
   const folderId = folder?.id ?? null
+  const [copiedId, setCopiedId] = useState<string | null>(null)
+
+  const inviteLink = (share: OutgoingShare) =>
+    `${window.location.origin}${sitePath(`/shared/${share.id}`)}?invite=${share.invite_token}`
+
+  const copyInvite = async (share: OutgoingShare) => {
+    try {
+      await navigator.clipboard.writeText(inviteLink(share))
+      setCopiedId(share.id)
+      setTimeout(() => setCopiedId((current) => (current === share.id ? null : current)), 2000)
+    } catch {
+      setMessage({ kind: 'error', text: 'Could not copy. Link: ' + inviteLink(share) })
+    }
+  }
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -85,9 +101,13 @@ export default function ShareAccessDialog({ open, onClose, folder }: Props) {
         kind: 'ok',
         text: !data.created
           ? 'This person already has access.'
-          : data.emailSent
-            ? 'Shared. We emailed them a link.'
-            : 'Shared. They will see it under "Shared with me" once they sign in with that email.',
+          : data.share?.accepted
+            ? data.emailSent
+              ? 'Shared. They can open it from "Shared with me", and we emailed them too.'
+              : 'Shared. They can open it from "Shared with me".'
+            : data.emailSent
+              ? 'Invite sent. They get access after opening the email link with that address.'
+              : 'Invite created, but no email was sent. Use "Copy invite link" below and send it to them.',
       })
       load()
     } finally {
@@ -212,12 +232,23 @@ export default function ShareAccessDialog({ open, onClose, folder }: Props) {
                     </span>
                     <span style={{ display: 'block', fontSize: '0.8rem', color: colors.secondary }}>
                       {share.recipient_name ? `${share.recipient_email} · ` : ''}
-                      {share.recipient_registered ? 'Can view' : 'Invited · not signed up yet'}
+                      {share.accepted
+                        ? 'Can view'
+                        : share.recipient_registered
+                          ? 'Invite pending'
+                          : 'Invite pending · not signed up yet'}
                     </span>
                   </span>
-                  <button type="button" className="header-btn" onClick={() => handleRevoke(share.id)}>
-                    Remove
-                  </button>
+                  <span style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                    {!share.accepted && (
+                      <button type="button" className="header-btn" onClick={() => copyInvite(share)}>
+                        {copiedId === share.id ? 'Copied' : 'Copy invite link'}
+                      </button>
+                    )}
+                    <button type="button" className="header-btn" onClick={() => handleRevoke(share.id)}>
+                      Remove
+                    </button>
+                  </span>
                 </li>
               ))}
             </ul>

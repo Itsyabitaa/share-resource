@@ -21,6 +21,7 @@ type OutgoingShare = {
   recipient_email: string
   recipient_name: string | null
   recipient_registered: boolean
+  accepted: boolean
 }
 
 export default function SharedIndexPage() {
@@ -108,7 +109,7 @@ export default function SharedIndexPage() {
                     <span className="workspace-pill">
                       {share.folder_id ? `Folder: ${share.folder_name || 'Untitled'}` : 'Whole workspace'}
                     </span>
-                    {!share.recipient_registered && <span className="workspace-pill muted">Not signed up yet</span>}
+                    {!share.accepted && <span className="workspace-pill muted">Invite pending</span>}
                   </div>
                   <div className="workspace-doc-actions">
                     <button type="button" className="header-btn" onClick={() => revoke(share.id)}>
