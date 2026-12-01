@@ -290,6 +290,20 @@ async function setup() {
     )
   `)
 
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS workspace_shares (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      owner_id TEXT NOT NULL,
+      folder_id UUID REFERENCES folders(id) ON DELETE CASCADE,
+      recipient_email TEXT NOT NULL,
+      permission TEXT NOT NULL DEFAULT 'view',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `)
+  await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_workspace_shares_unique ON workspace_shares (owner_id, COALESCE(folder_id, '00000000-0000-0000-0000-000000000000'::uuid), recipient_email)`)
+  await pool.query('CREATE INDEX IF NOT EXISTS idx_workspace_shares_recipient ON workspace_shares (recipient_email)')
+  await pool.query('CREATE INDEX IF NOT EXISTS idx_workspace_shares_owner ON workspace_shares (owner_id)')
+
   console.log('Schema is up to date. No tables were dropped.')
   await pool.end()
 }

@@ -6,6 +6,7 @@ import { useAppPaths } from '../lib/appPaths'
 import { useSidebar } from '../lib/SidebarContext'
 import { canCreateFolder, folderLimitMessage } from '../lib/planLimits'
 import { alertMessage, confirmAction } from '../lib/swal'
+import ShareAccessDialog from './ShareAccessDialog'
 
 export interface Folder {
   id: string
@@ -66,6 +67,16 @@ function IconInbox({ size = 18 }: { size?: number }) {
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
       <path d="M4 6h16v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6z" stroke="currentColor" strokeWidth="1.75" strokeLinejoin="round" />
       <path d="M4 10h5l2 3h2l2-3h5" stroke="currentColor" strokeWidth="1.75" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+function IconShare({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <circle cx="9" cy="8" r="3.25" stroke="currentColor" strokeWidth="1.75" />
+      <path d="M3.5 19a5.5 5.5 0 0 1 11 0" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
+      <path d="M18 8v6M15 11h6" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
     </svg>
   )
 }
@@ -207,10 +218,12 @@ export default function Sidebar({
   const [renameValue, setRenameValue] = useState('')
   const [isAdmin, setIsAdmin] = useState(false)
   const [userPlan, setUserPlan] = useState<'free' | 'pro'>('free')
+  const [shareFolder, setShareFolder] = useState<Folder | null>(null)
 
   const isWorkspace = router.pathname === '/workspace'
   const isDashboard = router.pathname === '/dashboard'
   const isExplore = router.pathname === '/explore'
+  const isShared = router.pathname.startsWith('/shared')
   const isSettings = router.pathname === '/settings'
   const isAdminPage = router.pathname === '/admin'
   const adminTab = typeof router.query.tab === 'string' ? router.query.tab : 'overview'
@@ -448,6 +461,17 @@ export default function Sidebar({
           </button>
           <button
             type="button"
+            className={`sidebar-menu-item${isShared ? ' is-active' : ''}`}
+            onClick={() => {
+              router.push(sitePath('/shared'))
+              afterNavigate()
+            }}
+          >
+            <IconShare size={18} />
+            <span>Shared with me</span>
+          </button>
+          <button
+            type="button"
             className={`sidebar-menu-item${isExplore ? ' is-active' : ''}`}
             onClick={() => {
               router.push(sitePath('/explore'))
@@ -566,6 +590,18 @@ export default function Sidebar({
                       <button
                         type="button"
                         className="sidebar-icon-btn"
+                        title="Share folder"
+                        aria-label={`Share ${folder.name}`}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setShareFolder(folder)
+                        }}
+                      >
+                        <IconShare />
+                      </button>
+                      <button
+                        type="button"
+                        className="sidebar-icon-btn"
                         title="Rename folder"
                         aria-label={`Rename ${folder.name}`}
                         onClick={(e) => startRename(folder, e)}
@@ -613,6 +649,12 @@ export default function Sidebar({
           </div>
         )}
       </div>
+
+      <ShareAccessDialog
+        open={!!shareFolder}
+        folder={shareFolder ? { id: shareFolder.id, name: shareFolder.name } : null}
+        onClose={() => setShareFolder(null)}
+      />
 
       <div className="sidebar-footer">
         <button

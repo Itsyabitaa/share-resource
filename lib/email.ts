@@ -117,3 +117,42 @@ export async function sendModerationWarningEmail(options: {
     html,
   })
 }
+
+function escapeHtml(value: string) {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+export async function sendWorkspaceShareEmail(options: {
+  to: string
+  ownerName: string
+  scopeLabel: string
+  url: string
+  isRegistered: boolean
+}) {
+  const owner = escapeHtml(options.ownerName)
+  const scope = escapeHtml(options.scopeLabel)
+  const signupHint = options.isRegistered
+    ? 'Sign in to md-nest with this email address to open it.'
+    : 'Create a free md-nest account with this email address to open it.'
+
+  const html = layout(
+    `${owner} shared ${scope} with you`,
+    `<p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#44403c;"><strong>${owner}</strong> gave you read access to <strong>${scope}</strong> on md-nest.</p>
+     <p style="margin:0 0 20px;font-size:15px;line-height:1.6;color:#44403c;">${signupHint}</p>
+     <p style="margin:0 0 24px;">
+       <a href="${options.url}" style="display:inline-block;padding:12px 18px;border-radius:10px;background:#1c1917;color:#ffffff;text-decoration:none;font-size:15px;font-weight:600;">Open shared documents</a>
+     </p>
+     <p style="margin:0;font-size:13px;line-height:1.6;color:#78716c;">If you weren't expecting this, you can ignore this email.</p>`
+  )
+
+  return sendEmail({
+    to: options.to,
+    subject: `${options.ownerName} shared ${options.scopeLabel} with you on md-nest`,
+    html,
+  })
+}

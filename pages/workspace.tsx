@@ -7,6 +7,7 @@ import { useAppPaths } from '../lib/appPaths'
 import type { Folder } from '../components/Sidebar'
 import { daysUntilExpiry } from '../lib/storagePolicy'
 import { confirmAction, promptInput } from '../lib/swal'
+import ShareAccessDialog from '../components/ShareAccessDialog'
 
 interface Doc {
   id: string
@@ -18,6 +19,14 @@ interface Doc {
 }
 
 type SortKey = 'newest' | 'oldest' | 'title'
+
+interface IncomingShare {
+  id: string
+  owner_name: string | null
+  owner_email: string
+  folder_id: string | null
+  folder_name: string | null
+}
 
 function formatDate(iso: string) {
   return new Date(iso).toLocaleDateString(undefined, {
@@ -40,6 +49,8 @@ export default function WorkspacePage() {
   const [movingId, setMovingId] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [toast, setToast] = useState<string | null>(null)
+  const [incomingShares, setIncomingShares] = useState<IncomingShare[]>([])
+  const [shareTarget, setShareTarget] = useState<{ id: string; name: string } | null | undefined>(undefined)
   const searchInputRef = useRef<HTMLInputElement>(null)
 
   const activeFolderId =
@@ -64,10 +75,16 @@ export default function WorkspacePage() {
   const loadData = useCallback(async () => {
     setLoading(true)
     try {
-      const [filesRes, foldersRes] = await Promise.all([
+      const [filesRes, foldersRes, sharesRes] = await Promise.all([
         fetch(apiPath('/user/files')),
         fetch(apiPath('/folders')),
+        fetch(apiPath('/shares')),
       ])
+
+      if (sharesRes.ok) {
+        const data = await sharesRes.json()
+        setIncomingShares(data.incoming || [])
+      }
 
       if (filesRes.ok) {
         const data = await filesRes.json()
@@ -238,8 +255,17 @@ export default function WorkspacePage() {
           <button type="button" className="header-btn" onClick={handleCreateFolder}>
             New folder
           </button>
+          <button type="button" className="header-btn" onClick={() => setShareTarget(null)}>
+            Share workspace
+          </button>
         </div>
       </header>
+
+      <ShareAccessDialog
+        open={shareTarget !== undefined}
+        folder={shareTarget ?? null}
+        onClose={() => setShareTarget(undefined)}
+      />
 
       <div className="workspace-layout">
         <aside className="workspace-folders-panel" style={{ borderColor: colors.border, background: colors.cardBackground }}>
@@ -275,6 +301,24 @@ export default function WorkspacePage() {
                 <span>{folder.name}</span>
                 <span className="workspace-count">{folderCounts[folder.id] || 0}</span>
               </button>
+            ))
+          )}
+
+          <div className="workspace-folder-divider">Shared with me</div>
+          {incomingShares.length === 0 ? (
+            <p className="workspace-empty-hint">Nothing shared with you yet.</p>
+          ) : (
+            incomingShares.map((share) => (
+              <Link
+                key={share.id}
+                href={sitePath(`/shared/${share.id}`)}
+                className="workspace-folder-link"
+                style={{ textDecoration: 'none', color: 'inherit' }}
+                title={share.owner_email}
+              >
+                <span>{share.folder_id ? share.folder_name || 'Folder' : 'Workspace'}</span>
+                <span className="workspace-count">{share.owner_name || share.owner_email}</span>
+              </Link>
             ))
           )}
         </aside>
@@ -316,6 +360,13 @@ export default function WorkspacePage() {
               </button>
               <button type="button" className="header-btn" onClick={handleDeleteFolder}>
                 Delete folder
+              </button>
+              <button
+                type="button"
+                className="header-btn"
+                onClick={() => setShareTarget({ id: activeFolder.id, name: activeFolder.name })}
+              >
+                Share folder
               </button>
               <Link
                 href={`${sitePath('/')}?targetFolderId=${encodeURIComponent(activeFolder.id)}`}

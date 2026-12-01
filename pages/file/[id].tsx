@@ -1,5 +1,6 @@
 import { GetServerSideProps } from 'next'
-import { canAccessFile, getFileById } from '../../lib/dbSchema'
+import { getFileById } from '../../lib/dbSchema'
+import { canViewFile } from '../../lib/workspaceShares'
 import { auth } from '../../lib/auth'
 import { isAdminEmail } from '../../lib/admin'
 import { COMMUNITY_TAKEDOWN_MESSAGE, isFileRemoved } from '../../lib/moderation'
@@ -86,7 +87,7 @@ export const getServerSideProps: GetServerSideProps = async (context) => {
       }
     }
 
-    if (!canAccessFile(fileData, session?.user?.id, { isAdmin })) {
+    if (!(await canViewFile(fileData, session?.user?.id, { isAdmin }))) {
       return { notFound: true }
     }
 

@@ -244,10 +244,11 @@ export async function getFileById(id: string): Promise<FileRecord | undefined> {
 
 export async function getAccessibleFile(id: string, userId?: string | null): Promise<FileRecord | null> {
   const file = await getFileById(id)
-  if (!file || !canAccessFile(file, userId)) {
-    return null
-  }
-  return file
+  if (!file) return null
+  if (canAccessFile(file, userId)) return file
+  // Fall back to workspace / folder shares (lazy import avoids a module cycle).
+  const { canViewFile } = await import('./workspaceShares')
+  return (await canViewFile(file, userId)) ? file : null
 }
 
 export async function getPublicFiles(options: {

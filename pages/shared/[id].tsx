@@ -1,0 +1,228 @@
+import { useEffect, useMemo, useState } from 'react'
+import Link from 'next/link'
+import { useRouter } from 'next/router'
+import { useSession } from '../../lib/auth-client'
+import { useTheme } from '../../lib/ThemeContext'
+import { useAppPaths } from '../../lib/appPaths'
+import { confirmAction } from '../../lib/swal'
+
+type SharedDoc = {
+  id: string
+  title: string
+  author: string | null
+  updated_at: string
+  folder_id: string | null
+  is_public: boolean
+}
+
+type ShareInfo = {
+  id: string
+  owner_name: string | null
+  owner_email: string
+  folder_id: string | null
+  folder_name: string | null
+  scope: 'workspace' | 'folder'
+}
+
+function formatDate(iso: string) {
+  return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+}
+
+export default function SharedSpacePage() {
+  const { data: session, isPending } = useSession()
+  const { colors } = useTheme()
+  const { apiPath, sitePath } = useAppPaths()
+  const router = useRouter()
+  const shareId = typeof router.query.id === 'string' ? router.query.id : null
+
+  const [share, setShare] = useState<ShareInfo | null>(null)
+  const [isOwner, setIsOwner] = useState(false)
+  const [folders, setFolders] = useState<Array<{ id: string; name: string }>>([])
+  const [files, setFiles] = useState<SharedDoc[]>([])
+  const [activeFolder, setActiveFolder] = useState<string | null>(null)
+  const [search, setSearch] = useState('')
+  const [status, setStatus] = useState<'loading' | 'ready' | 'missing'>('loading')
+
+  useEffect(() => {
+    if (!isPending && !session && shareId) {
+      router.push(`${sitePath('/login')}?redirect=${encodeURIComponent(`/shared/${shareId}`)}`)
+    }
+  }, [session, isPending, shareId, router, sitePath])
+
+  useEffect(() => {
+    if (!session?.user || !shareId) return
+    setStatus('loading')
+    fetch(apiPath(`/shares/${shareId}`))
+      .then(async (res) => {
+        if (!res.ok) {
+          setStatus('missing')
+          return
+        }
+        const data = await res.json()
+        setShare(data.share)
+        setIsOwner(!!data.isOwner)
+        setFolders(data.folders || [])
+        setFiles(data.files || [])
+        setStatus('ready')
+      })
+      .catch(() => setStatus('missing'))
+  }, [session?.user?.id, shareId, apiPath])
+
+  const folderNames = useMemo(
+    () => Object.fromEntries(folders.map((folder) => [folder.id, folder.name])),
+    [folders]
+  )
+
+  const visibleFiles = useMemo(() => {
+    let list = files
+    if (activeFolder === 'unassigned') list = list.filter((file) => !file.folder_id)
+    else if (activeFolder) list = list.filter((file) => file.folder_id === activeFolder)
+    if (search.trim()) {
+      const q = search.trim().toLowerCase()
+      list = list.filter((file) => file.title.toLowerCase().includes(q))
+    }
+    return list
+  }, [files, activeFolder, search])
+
+  const handleLeave = async () => {
+    if (!share) return
+    const ok = await confirmAction({
+      title: isOwner ? 'Stop sharing?' : 'Remove from your list?',
+      text: isOwner
+        ? 'This person will lose access immediately.'
+        : 'You will lose access to these documents unless the owner shares them again.',
+      confirmText: isOwner ? 'Stop sharing' : 'Remove',
+      danger: true,
+      icon: 'warning',
+    })
+    if (!ok) return
+    const res = await fetch(apiPath(`/shares/${share.id}`), { method: 'DELETE' })
+    if (res.ok) router.push(sitePath(isOwner ? '/workspace' : '/shared'))
+  }
+
+  if (!session) return null
+
+  if (status === 'missing') {
+    return (
+      <div className="page-shell" style={{ maxWidth: 640, margin: '48px auto', textAlign: 'center', color: colors.text }}>
+        <p className="composer-kicker">Shared</p>
+        <h1 className="page-title">Not available</h1>
+        <p className="page-subtitle">
+          This share doesn't exist, was revoked, or was sent to a different email address than the one you're signed in with.
+        </p>
+        <Link href={sitePath('/shared')} className="header-btn">Shared with me</Link>
+      </div>
+    )
+  }
+
+  if (status === 'loading' || !share) {
+    return (
+      <div className="page-shell wide" style={{ color: colors.text }}>
+        <p className="workspace-empty-hint">Loading shared documents…</p>
+      </div>
+    )
+  }
+
+  const ownerLabel = share.owner_name || share.owner_email
+  const heading = share.scope === 'folder' ? share.folder_name || 'Shared folder' : `${ownerLabel}'s workspace`
+  const hasUnassigned = share.scope === 'workspace' && files.some((file) => !file.folder_id)
+
+  return (
+    <div className="page-shell wide workspace-page" style={{ color: colors.text }}>
+      <header className="workspace-header">
+        <div>
+          <p className="composer-kicker">Shared with you · view only</p>
+          <h1 className="page-title">{heading}</h1>
+          <p className="page-subtitle">
+            Shared by {ownerLabel} · {files.length} document{files.length === 1 ? '' : 's'}
+          </p>
+        </div>
+        <div className="workspace-header-actions">
+          <Link href={sitePath('/shared')} className="header-btn">All shared</Link>
+          <button type="button" className="header-btn" onClick={handleLeave}>
+            {isOwner ? 'Stop sharing' : 'Remove'}
+          </button>
+        </div>
+      </header>
+
+      <div className="workspace-layout">
+        {share.scope === 'workspace' && (
+          <aside className="workspace-folders-panel" style={{ borderColor: colors.border, background: colors.cardBackground }}>
+            <button
+              type="button"
+              className={`workspace-folder-link${!activeFolder ? ' is-active' : ''}`}
+              onClick={() => setActiveFolder(null)}
+            >
+              <span>All documents</span>
+              <span className="workspace-count">{files.length}</span>
+            </button>
+            {hasUnassigned && (
+              <button
+                type="button"
+                className={`workspace-folder-link${activeFolder === 'unassigned' ? ' is-active' : ''}`}
+                onClick={() => setActiveFolder('unassigned')}
+              >
+                <span>Unassigned</span>
+              </button>
+            )}
+            {folders.length > 0 && <div className="workspace-folder-divider">Folders</div>}
+            {folders.map((folder) => (
+              <button
+                key={folder.id}
+                type="button"
+                className={`workspace-folder-link${activeFolder === folder.id ? ' is-active' : ''}`}
+                onClick={() => setActiveFolder(folder.id)}
+              >
+                <span>{folder.name}</span>
+                <span className="workspace-count">
+                  {files.filter((file) => file.folder_id === folder.id).length}
+                </span>
+              </button>
+            ))}
+          </aside>
+        )}
+
+        <section className="workspace-main" style={share.scope === 'folder' ? { gridColumn: '1 / -1' } : undefined}>
+          <div className="workspace-toolbar">
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search shared documents..."
+              className="workspace-search"
+              style={{ borderColor: colors.border, background: colors.inputBackground, color: colors.text }}
+            />
+          </div>
+
+          {visibleFiles.length === 0 ? (
+            <div className="workspace-empty" style={{ borderColor: colors.border, background: colors.cardBackground }}>
+              <h2>No documents here</h2>
+              <p>{search.trim() ? 'No matches for your search.' : 'Nothing has been added yet.'}</p>
+            </div>
+          ) : (
+            <div className="workspace-doc-grid">
+              {visibleFiles.map((file) => (
+                <article
+                  key={file.id}
+                  className="workspace-doc-card"
+                  style={{ borderColor: colors.border, background: colors.cardBackground }}
+                >
+                  <Link href={sitePath(`/file/${file.id}`)} className="workspace-doc-title">
+                    {file.title || 'Untitled'}
+                  </Link>
+                  <div className="workspace-doc-meta">
+                    {share.scope === 'workspace' && (
+                      <span className="workspace-pill">
+                        {file.folder_id ? folderNames[file.folder_id] || 'Folder' : 'Unassigned'}
+                      </span>
+                    )}
+                    <span className="workspace-pill muted">Updated {formatDate(file.updated_at)}</span>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  )
+}
