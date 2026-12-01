@@ -31,6 +31,53 @@ export default function ShareAccessDialog({ open, onClose, folder }: Props) {
 
   const folderId = folder?.id ?? null
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [linkToken, setLinkToken] = useState<string | null>(null)
+  const [linkBusy, setLinkBusy] = useState(false)
+  const [linkCopied, setLinkCopied] = useState(false)
+
+  const folderLink = linkToken ? `${window.location.origin}${sitePath(`/f/${linkToken}`)}` : ''
+
+  const loadLink = useCallback(async () => {
+    if (!folderId) return
+    const res = await fetch(apiPath(`/folders/${folderId}/link`))
+    if (res.ok) {
+      const data = await res.json()
+      setLinkToken(data.token || null)
+    }
+  }, [apiPath, folderId])
+
+  const changeLink = async (action: 'enable' | 'disable' | 'reset') => {
+    if (!folderId || linkBusy) return
+    if (action === 'reset' && !window.confirm('Reset the link? The current link will stop working for everyone who has it.')) return
+    setLinkBusy(true)
+    try {
+      const res = await fetch(apiPath(`/folders/${folderId}/link`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setMessage({ kind: 'error', text: data.error || 'Could not update the link' })
+        return
+      }
+      setLinkToken(data.token || null)
+      setLinkCopied(false)
+    } finally {
+      setLinkBusy(false)
+    }
+  }
+
+  const copyFolderLink = async () => {
+    if (!folderLink) return
+    try {
+      await navigator.clipboard.writeText(folderLink)
+      setLinkCopied(true)
+      setTimeout(() => setLinkCopied(false), 2000)
+    } catch {
+      setMessage({ kind: 'error', text: 'Could not copy. Link: ' + folderLink })
+    }
+  }
 
   const inviteLink = (share: OutgoingShare) =>
     `${window.location.origin}${sitePath(`/shared/${share.id}`)}?invite=${share.invite_token}`
@@ -62,9 +109,11 @@ export default function ShareAccessDialog({ open, onClose, folder }: Props) {
     if (open) {
       setMessage(null)
       setEmail('')
+      setLinkToken(null)
       load()
+      loadLink()
     }
-  }, [open, load])
+  }, [open, load, loadLink])
 
   useEffect(() => {
     if (!open) return
@@ -152,7 +201,7 @@ export default function ShareAccessDialog({ open, onClose, folder }: Props) {
         onClick={(e) => e.stopPropagation()}
         style={{
           width: '100%',
-          maxWidth: 480,
+          maxWidth: 580,
           background: colors.cardBackground,
           color: colors.text,
           border: `1px solid ${colors.border}`,
@@ -175,6 +224,59 @@ export default function ShareAccessDialog({ open, onClose, folder }: Props) {
             ✕
           </button>
         </div>
+
+        {folder && (
+          <div
+            style={{
+              border: `1px solid ${colors.border}`,
+              borderRadius: 12,
+              padding: 12,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+              <span>
+                <span style={{ display: 'block', fontWeight: 600 }}>Folder link</span>
+                <span style={{ display: 'block', fontSize: '0.82rem', color: colors.secondary }}>
+                  {linkToken
+                    ? 'Anyone with the link can view this folder and everything inside it.'
+                    : 'Off. Only people you add below can open this folder.'}
+                </span>
+              </span>
+              <button
+                type="button"
+                className={`header-btn${linkToken ? '' : ' primary'}`}
+                disabled={linkBusy}
+                onClick={() => changeLink(linkToken ? 'disable' : 'enable')}
+              >
+                {linkToken ? 'Turn off' : 'Create link'}
+              </button>
+            </div>
+            {linkToken && (
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input
+                  readOnly
+                  value={folderLink}
+                  onFocus={(e) => e.currentTarget.select()}
+                  className="workspace-search"
+                  aria-label="Folder link"
+                  style={{ flex: 1, minWidth: 0, fontSize: '0.85rem', borderColor: colors.border, background: colors.inputBackground, color: colors.text }}
+                />
+                <button type="button" className="header-btn primary" onClick={copyFolderLink}>
+                  {linkCopied ? 'Copied' : 'Copy'}
+                </button>
+                <a className="header-btn" href={folderLink} target="_blank" rel="noreferrer">
+                  Open
+                </a>
+                <button type="button" className="header-btn" disabled={linkBusy} onClick={() => changeLink('reset')} title="Make a new link; the old one stops working">
+                  Reset
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         <form onSubmit={handleInvite} style={{ display: 'flex', gap: 8 }}>
           <input

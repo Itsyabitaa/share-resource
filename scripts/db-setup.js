@@ -292,6 +292,8 @@ async function setup() {
 
   await pool.query('ALTER TABLE folders ADD COLUMN IF NOT EXISTS parent_id UUID REFERENCES folders(id) ON DELETE SET NULL')
   await pool.query('CREATE INDEX IF NOT EXISTS idx_folders_parent_id ON folders(parent_id)')
+  await pool.query('ALTER TABLE folders ADD COLUMN IF NOT EXISTS share_token TEXT')
+  await pool.query('CREATE UNIQUE INDEX IF NOT EXISTS idx_folders_share_token ON folders(share_token) WHERE share_token IS NOT NULL')
 
   await pool.query(`
     CREATE TABLE IF NOT EXISTS workspace_shares (

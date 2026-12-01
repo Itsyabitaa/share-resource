@@ -12,6 +12,7 @@ import {
 import { canCreateFolder, folderLimitMessage } from '../../lib/planLimits'
 import { flattenTree } from '../../lib/folderTree'
 import { inviteToShare } from '../../lib/shareInvites'
+import { folderLinkUrl, manageFolderLink } from '../../lib/folderLinks'
 import {
   claimVerifiedInvites,
   deleteShare,
@@ -90,6 +91,20 @@ const SHARE_WITH_PERSON_TOOL = {
   },
 }
 
+const FOLDER_LINK_TOOL = {
+  name: 'mdnest_folder_link',
+  description:
+    'Manage a folder's shareable link ("anyone with the link can view"). The link opens the folder, every subfolder, and every document inside, including private ones, without signing in. Use action "get" to read the current link, "enable" to create it, "reset" to replace it (the old link stops working), "disable" to turn it off. Only enable when the user asked for a link.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      folder_id: { type: 'string', description: 'Folder id from list_mdnest_folders' },
+      action: { type: 'string', enum: ['get', 'enable', 'reset', 'disable'], description: 'Defaults to "get".' },
+    },
+    required: ['folder_id'],
+  },
+}
+
 const LIST_SHARES_TOOL = {
   name: 'list_mdnest_shares',
   description:
@@ -115,6 +130,7 @@ const TOOLS = [
   LIST_FOLDERS_TOOL,
   CREATE_FOLDER_TOOL,
   SHARE_WITH_PERSON_TOOL,
+  FOLDER_LINK_TOOL,
   LIST_SHARES_TOOL,
   REVOKE_SHARE_TOOL,
 ]
@@ -237,6 +253,30 @@ async function runTool(
       lines.push(emailSent ? 'An invitation email was sent.' : 'No email was sent; send them the link yourself.')
       lines.push(`Share id: ${share.id}`)
       return text(lines.join('\n'))
+    }
+
+    case 'mdnest_folder_link': {
+      const folderId = str(args.folder_id)
+      if (!/^[0-9a-f-]{36}$/i.test(folderId)) return toolError('Invalid folder id. Use list_mdnest_folders.')
+      const action = str(args.action) || 'get'
+      if (action !== 'get' && action !== 'enable' && action !== 'reset' && action !== 'disable') {
+        return toolError('action must be get, enable, reset, or disable.')
+      }
+      const result = await manageFolderLink(folderId, userId, action)
+      if (!result) return toolError('Folder not found.')
+      if (!result.token) {
+        return text(
+          action === 'disable'
+            ? `Link sharing is now off for "${result.name}". The old link no longer works.`
+            : `"${result.name}" has no link yet. Call again with action "enable" to create one.`
+        )
+      }
+      const prefix = action === 'reset' ? 'New link (the old one stopped working)' : 'Folder link'
+      return text(
+        `${prefix} for "${result.name}":
+${folderLinkUrl(result.token)}
+Anyone with this link can view the folder, its subfolders, and all documents inside, without signing in.`
+      )
     }
 
     case 'list_mdnest_shares': {

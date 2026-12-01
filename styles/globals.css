@@ -4856,3 +4856,306 @@ body.dark .mdnest-swal-textarea {
     z-index: 1;
   }
 }
+
+/* ---------- Folder link page (/f/<token>): explorer + reader ---------- */
+
+.flink-page {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  min-height: calc(100vh - var(--header-height, 64px));
+}
+
+.flink-explorer {
+  position: sticky;
+  top: var(--header-height, 64px);
+  align-self: start;
+  height: calc(100vh - var(--header-height, 64px));
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid rgba(120, 113, 108, 0.18);
+  background: rgba(120, 113, 108, 0.04);
+}
+
+.flink-explorer-head {
+  padding: 20px 16px 12px;
+  border-bottom: 1px solid rgba(120, 113, 108, 0.14);
+}
+
+.flink-folder-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: inherit;
+  text-decoration: none;
+  font-weight: 700;
+  font-size: 1.02rem;
+  line-height: 1.3;
+}
+
+.flink-folder-title svg {
+  flex-shrink: 0;
+  color: var(--brand);
+}
+
+.flink-sub {
+  margin: 6px 0 12px;
+  font-size: 0.8rem;
+  opacity: 0.65;
+}
+
+.flink-search {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(120, 113, 108, 0.25);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.88rem;
+}
+
+.flink-tree {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 8px 24px;
+}
+
+.flink-node {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.88rem;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  line-height: 1.35;
+}
+
+.flink-node svg {
+  flex-shrink: 0;
+  opacity: 0.7;
+}
+
+.flink-node span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flink-node:hover {
+  background: rgba(120, 113, 108, 0.1);
+}
+
+.flink-folder {
+  font-weight: 600;
+}
+
+.flink-doc.is-active {
+  background: rgba(15, 118, 110, 0.12);
+  color: var(--brand);
+  font-weight: 600;
+}
+
+.flink-doc.is-active svg {
+  opacity: 1;
+}
+
+.flink-node-path {
+  display: block;
+  font-style: normal;
+  font-size: 0.75rem;
+  opacity: 0.6;
+}
+
+.flink-empty {
+  padding: 12px;
+  font-size: 0.88rem;
+  opacity: 0.65;
+}
+
+.flink-main {
+  min-width: 0;
+  padding: 0 clamp(16px, 4vw, 56px) 64px;
+}
+
+.flink-toolbar {
+  position: sticky;
+  top: var(--header-height, 64px);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  background: var(--page-bg, inherit);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid rgba(120, 113, 108, 0.12);
+}
+
+.flink-crumbs {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.88rem;
+  opacity: 0.8;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flink-crumbs a {
+  color: inherit;
+}
+
+.flink-explorer-toggle {
+  display: none;
+}
+
+.flink-notice {
+  margin: 16px 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(234, 179, 8, 0.12);
+  border: 1px solid rgba(234, 179, 8, 0.3);
+  font-size: 0.9rem;
+}
+
+.flink-reader {
+  max-width: 880px;
+  margin: 24px auto 0;
+}
+
+.flink-pager {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 32px;
+}
+
+.flink-pager-link {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(120, 113, 108, 0.2);
+  color: inherit;
+  text-decoration: none;
+  min-width: 0;
+}
+
+.flink-pager-link:hover {
+  border-color: var(--brand);
+}
+
+.flink-pager-link.is-next {
+  text-align: right;
+}
+
+.flink-pager-link small {
+  font-size: 0.75rem;
+  opacity: 0.6;
+}
+
+.flink-pager-link span {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flink-overview {
+  max-width: 960px;
+  margin: 32px auto 0;
+}
+
+.flink-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.flink-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(120, 113, 108, 0.2);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.flink-card:hover {
+  border-color: var(--brand);
+  transform: translateY(-1px);
+}
+
+.flink-card svg {
+  color: var(--brand);
+}
+
+.flink-card strong {
+  font-size: 0.98rem;
+  line-height: 1.35;
+}
+
+.flink-card small {
+  font-size: 0.78rem;
+  opacity: 0.6;
+}
+
+@media (max-width: 900px) {
+  .flink-page {
+    grid-template-columns: 1fr;
+  }
+
+  .flink-explorer {
+    display: none;
+    position: fixed;
+    top: var(--header-height, 64px);
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: auto;
+    z-index: 60;
+    background: var(--page-bg, #fff);
+  }
+
+  body.dark .flink-explorer {
+    background: #121110;
+  }
+
+  .flink-explorer.is-open {
+    display: flex;
+  }
+
+  .flink-explorer-toggle {
+    display: inline-flex;
+  }
+}
+
+@media print {
+  .flink-explorer,
+  .flink-toolbar,
+  .flink-pager {
+    display: none !important;
+  }
+
+  .flink-page {
+    display: block;
+  }
+}
