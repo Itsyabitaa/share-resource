@@ -883,6 +883,7 @@ export async function getAllUserFiles(userId: string) {
         file_size,
         hashtags,
         created_at::text as created_at,
+        updated_at::text as updated_at,
         folder_id,
         is_public,
         expires_at::text as expires_at,
