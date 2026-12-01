@@ -1,21 +1,18 @@
 import type { NextApiRequest, NextApiResponse } from 'next'
 import { auth } from '../../../lib/auth'
-import { getUserByEmail, resolveOwnedFolderId } from '../../../lib/dbSchema'
 import { rateLimit } from '../../../lib/rateLimit'
-import { sendWorkspaceShareEmail } from '../../../lib/email'
-import { publicSiteOrigin } from '../../../lib/shareMarkdown'
+import { inviteToShare } from '../../../lib/shareInvites'
 import {
   claimVerifiedInvites,
-  createShare,
   listIncomingShares,
   listOutgoingShares,
-  normalizeEmail,
 } from '../../../lib/workspaceShares'
 
 /**
  * GET  /api/shares            -> { outgoing, incoming }
  * POST /api/shares { email, folderId? }
  *      folderId omitted / null -> share the whole workspace
+ *      folderId set            -> share that folder and every subfolder inside it
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   const session = await auth.api.getSession({ headers: req.headers as any })
@@ -46,49 +43,16 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(429).json({ error: 'Too many invitations. Try again later.' })
     }
 
-    const email = normalizeEmail(req.body?.email)
-    if (!email) {
-      return res.status(400).json({ error: 'Enter a valid email address' })
-    }
-    if (user.email && email === user.email.trim().toLowerCase()) {
-      return res.status(400).json({ error: "You can't share with yourself" })
-    }
-
-    const rawFolderId = req.body?.folderId
-    let folderId: string | null = null
-    if (rawFolderId !== undefined && rawFolderId !== null && rawFolderId !== '') {
-      const owned = await resolveOwnedFolderId(rawFolderId, user.id)
-      if (!owned) {
-        return res.status(404).json({ error: 'Folder not found' })
-      }
-      folderId = owned
-    }
-
     try {
-      const recipient = await getUserByEmail(email).catch(() => undefined)
-      const { share, created } = await createShare({
+      const result = await inviteToShare({
         ownerId: user.id,
-        folderId,
-        recipientEmail: email,
-        recipientUserId: recipient?.id ?? null,
+        email: req.body?.email,
+        folderId: req.body?.folderId,
       })
-      const inviteUrl = `${publicSiteOrigin()}/shared/${share.id}?invite=${share.invite_token}`
-
-      let emailSent = false
-      if (created) {
-        const result = await sendWorkspaceShareEmail({
-          to: email,
-          ownerName: user.name?.trim() || user.email || 'An md-nest user',
-          scopeLabel: share.folder_name ? `the folder "${share.folder_name}"` : 'their workspace',
-          url: inviteUrl,
-          isRegistered: !!recipient,
-        }).catch((error) => {
-          console.error('Share email failed:', error)
-          return { ok: false as const }
-        })
-        emailSent = result.ok
+      if ('error' in result) {
+        return res.status(result.status).json({ error: result.error })
       }
-
+      const { share, created, emailSent, inviteUrl } = result
       return res.status(created ? 201 : 200).json({ share, created, emailSent, inviteUrl })
     } catch (error) {
       console.error('Error creating share:', error)

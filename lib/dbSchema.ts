@@ -513,13 +513,30 @@ export async function getSocialStats(fileId: string, userId?: string) {
 // FOLDERS FUNCTIONS
 // ============================================
 
-export async function createFolder(name: string, userId: string) {
+let folderParentReady: Promise<void> | null = null
+
+/** Nested folders: a folder may live inside another folder (parent_id). */
+export function ensureFolderParentColumn() {
+  if (!folderParentReady) {
+    folderParentReady = (async () => {
+      await sql`ALTER TABLE folders ADD COLUMN IF NOT EXISTS parent_id UUID REFERENCES folders(id) ON DELETE SET NULL`
+      await sql`CREATE INDEX IF NOT EXISTS idx_folders_parent_id ON folders(parent_id)`
+    })().catch((error) => {
+      folderParentReady = null
+      throw error
+    })
+  }
+  return folderParentReady
+}
+
+export async function createFolder(name: string, userId: string, parentId: string | null = null) {
   try {
+    await ensureFolderParentColumn()
     const id = uuidv4()
     const result = await sql`
-      INSERT INTO folders (id, name, user_id)
-      VALUES (${id}, ${name}, ${userId})
-      RETURNING id, name, user_id, created_at::text as created_at
+      INSERT INTO folders (id, name, user_id, parent_id)
+      VALUES (${id}, ${name}, ${userId}, ${parentId})
+      RETURNING id, name, user_id, parent_id, created_at::text as created_at
     `
     return result[0]
   } catch (error) {
@@ -530,11 +547,13 @@ export async function createFolder(name: string, userId: string) {
 
 export async function getFoldersByUser(userId: string) {
   try {
+    await ensureFolderParentColumn()
     const result = await sql`
       SELECT 
         id,
         name,
         user_id,
+        parent_id,
         created_at::text as created_at,
         updated_at::text as updated_at
       FROM folders 
@@ -561,6 +580,46 @@ export async function renameFolder(folderId: string, userId: string, name: strin
     console.error('Error renaming folder:', error)
     throw error
   }
+}
+
+/**
+ * Move a folder inside another folder (or to the top level with null).
+ * Refuses to move a folder into itself or into one of its own subfolders.
+ */
+export async function moveFolder(
+  folderId: string,
+  userId: string,
+  parentId: string | null
+): Promise<{ ok: true } | { ok: false; error: string; status: number }> {
+  await ensureFolderParentColumn()
+  if (parentId) {
+    if (parentId === folderId) {
+      return { ok: false, status: 400, error: "A folder can't go inside itself" }
+    }
+    const loop = await sql`
+      WITH RECURSIVE chain AS (
+        SELECT id, parent_id FROM folders WHERE id = ${parentId} AND user_id = ${userId}
+        UNION
+        SELECT f.id, f.parent_id FROM folders f JOIN chain c ON f.id = c.parent_id
+      )
+      SELECT
+        EXISTS (SELECT 1 FROM chain WHERE id = ${parentId}) AS parent_exists,
+        EXISTS (SELECT 1 FROM chain WHERE id = ${folderId}) AS would_loop
+    `
+    if (!loop[0]?.parent_exists) {
+      return { ok: false, status: 404, error: 'Destination folder not found' }
+    }
+    if (loop[0]?.would_loop) {
+      return { ok: false, status: 400, error: "A folder can't go inside one of its own subfolders" }
+    }
+  }
+
+  const result = await sql`
+    UPDATE folders SET parent_id = ${parentId}, updated_at = NOW()
+    WHERE id = ${folderId} AND user_id = ${userId}
+    RETURNING id
+  `
+  return result.length ? { ok: true } : { ok: false, status: 404, error: 'Folder not found' }
 }
 
 export async function updateOwnedFile(
@@ -761,10 +820,23 @@ export async function deleteOwnedFile(fileId: string, userId: string) {
 
 export async function deleteFolder(folderId: string, userId: string) {
   try {
-    // files inside the folder will have their folder_id set to NULL due to ON DELETE SET NULL
-    // or if we wanted to delete them, we could, but SET NULL is safer.
-    // wait, the foreign key says: REFERENCES folders(id) ON DELETE SET NULL.
-    // So this is correct.
+    await ensureFolderParentColumn()
+    const target = await sql`
+      SELECT parent_id FROM folders WHERE id = ${folderId} AND user_id = ${userId}
+    `
+    if (!target.length) return false
+    const parentId = target[0].parent_id ?? null
+
+    // Nothing is lost: subfolders and documents move up one level
+    // (to the deleted folder's parent, or the top level / Unassigned).
+    await sql`
+      UPDATE folders SET parent_id = ${parentId}, updated_at = NOW()
+      WHERE parent_id = ${folderId} AND user_id = ${userId}
+    `
+    await sql`
+      UPDATE files SET folder_id = ${parentId}
+      WHERE folder_id = ${folderId}
+    `
     const result = await sql`
       DELETE FROM folders 
       WHERE id = ${folderId} AND user_id = ${userId}

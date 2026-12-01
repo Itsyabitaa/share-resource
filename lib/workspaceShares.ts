@@ -1,6 +1,6 @@
 import { randomBytes, timingSafeEqual } from 'crypto'
 import sql from './neonClient'
-import { canAccessFile, isFileExpired, type FileRecord } from './dbSchema'
+import { canAccessFile, ensureFolderParentColumn, isFileExpired, type FileRecord } from './dbSchema'
 import { isFileRemoved } from './moderation'
 
 /**
@@ -61,6 +61,7 @@ let tableReady: Promise<void> | null = null
 export function ensureWorkspaceSharesTable() {
   if (!tableReady) {
     tableReady = (async () => {
+      await ensureFolderParentColumn()
       await sql`
         CREATE TABLE IF NOT EXISTS workspace_shares (
           id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -249,15 +250,30 @@ export async function deleteShare(id: string) {
   return rows.length > 0
 }
 
-/** Folders and documents visible through a share (read-only view). */
+/**
+ * Folders and documents visible through a share (read-only view).
+ * A folder share includes every subfolder nested inside it, at any depth.
+ */
 export async function getSharedContents(share: { owner_id: string; folder_id: string | null }) {
+  await ensureFolderParentColumn()
   const folders = share.folder_id
     ? await sql`
-        SELECT id, name FROM folders WHERE id = ${share.folder_id} AND user_id = ${share.owner_id}
+        WITH RECURSIVE tree AS (
+          SELECT id, name, parent_id FROM folders
+          WHERE id = ${share.folder_id} AND user_id = ${share.owner_id}
+          UNION
+          SELECT f.id, f.name, f.parent_id FROM folders f
+          JOIN tree t ON f.parent_id = t.id
+          WHERE f.user_id = ${share.owner_id}
+        )
+        SELECT id, name,
+          CASE WHEN id = ${share.folder_id} THEN NULL ELSE parent_id END AS parent_id
+        FROM tree
       `
     : await sql`
-        SELECT id, name FROM folders WHERE user_id = ${share.owner_id} ORDER BY created_at ASC
+        SELECT id, name, parent_id FROM folders WHERE user_id = ${share.owner_id} ORDER BY created_at ASC
       `
+  const folderIds = (folders as Array<{ id: string }>).map((folder) => folder.id)
 
   const rows = share.folder_id
     ? await sql`
@@ -265,7 +281,7 @@ export async function getSharedContents(share: { owner_id: string; folder_id: st
                folder_id, is_public, expires_at::text AS expires_at,
                COALESCE(moderation_status, 'active') AS moderation_status
         FROM files
-        WHERE user_id::text = ${share.owner_id} AND folder_id = ${share.folder_id}
+        WHERE user_id::text = ${share.owner_id} AND folder_id = ANY(${folderIds}::uuid[])
         ORDER BY updated_at DESC
       `
     : await sql`
@@ -289,10 +305,13 @@ export async function getSharedContents(share: { owner_id: string; folder_id: st
       is_public: !!row.is_public,
     }))
 
-  return { folders: folders as Array<{ id: string; name: string }>, files }
+  return { folders: folders as Array<{ id: string; name: string; parent_id: string | null }>, files }
 }
 
-/** True when `userId` received a share covering this file (whole workspace or its folder). */
+/**
+ * True when `userId` received a share covering this file: the whole workspace,
+ * the file's folder, or any folder that contains the file's folder.
+ */
 export async function hasSharedAccess(
   file: Pick<FileRecord, 'user_id' | 'folder_id'>,
   userId?: string | null
@@ -300,11 +319,16 @@ export async function hasSharedAccess(
   if (!userId || !file.user_id) return false
   await ensureWorkspaceSharesTable()
   const rows = await sql`
+    WITH RECURSIVE chain AS (
+      SELECT id, parent_id FROM folders WHERE id = ${file.folder_id ?? null}
+      UNION
+      SELECT f.id, f.parent_id FROM folders f JOIN chain c ON f.id = c.parent_id
+    )
     SELECT 1
     FROM workspace_shares s
     WHERE s.recipient_user_id = ${userId}
       AND s.owner_id = ${String(file.user_id)}
-      AND (s.folder_id IS NULL OR s.folder_id = ${file.folder_id ?? null})
+      AND (s.folder_id IS NULL OR s.folder_id IN (SELECT id FROM chain))
     LIMIT 1
   `
   return rows.length > 0

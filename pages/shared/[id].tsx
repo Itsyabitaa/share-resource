@@ -5,6 +5,7 @@ import { useSession } from '../../lib/auth-client'
 import { useTheme } from '../../lib/ThemeContext'
 import { useAppPaths } from '../../lib/appPaths'
 import { confirmAction } from '../../lib/swal'
+import { descendantIds, flattenTree } from '../../lib/folderTree'
 
 type SharedDoc = {
   id: string
@@ -38,7 +39,7 @@ export default function SharedSpacePage() {
 
   const [share, setShare] = useState<ShareInfo | null>(null)
   const [isOwner, setIsOwner] = useState(false)
-  const [folders, setFolders] = useState<Array<{ id: string; name: string }>>([])
+  const [folders, setFolders] = useState<Array<{ id: string; name: string; parent_id: string | null }>>([])
   const [files, setFiles] = useState<SharedDoc[]>([])
   const [activeFolder, setActiveFolder] = useState<string | null>(null)
   const [search, setSearch] = useState('')
@@ -80,6 +81,18 @@ export default function SharedSpacePage() {
     () => Object.fromEntries(folders.map((folder) => [folder.id, folder.name])),
     [folders]
   )
+
+  const folderTree = useMemo(() => flattenTree(folders), [folders])
+  const subfolders = useMemo(
+    () => (activeFolder && activeFolder !== 'unassigned'
+      ? folderTree.filter((folder) => folder.parent_id === activeFolder)
+      : []),
+    [folderTree, activeFolder]
+  )
+  const nestedCount = (folderId: string) => {
+    const ids = descendantIds(folders, folderId)
+    return files.filter((file) => file.folder_id && ids.has(file.folder_id)).length
+  }
 
   const visibleFiles = useMemo(() => {
     let list = files
@@ -135,6 +148,7 @@ export default function SharedSpacePage() {
   const ownerLabel = share.owner_name || share.owner_email
   const heading = share.scope === 'folder' ? share.folder_name || 'Shared folder' : `${ownerLabel}'s workspace`
   const hasUnassigned = share.scope === 'workspace' && files.some((file) => !file.folder_id)
+  const showFolderPanel = share.scope === 'workspace' || folders.length > 1
 
   return (
     <div className="page-shell wide workspace-page" style={{ color: colors.text }}>
@@ -155,7 +169,7 @@ export default function SharedSpacePage() {
       </header>
 
       <div className="workspace-layout">
-        {share.scope === 'workspace' && (
+        {showFolderPanel && (
           <aside className="workspace-folders-panel" style={{ borderColor: colors.border, background: colors.cardBackground }}>
             <button
               type="button"
@@ -175,23 +189,22 @@ export default function SharedSpacePage() {
               </button>
             )}
             {folders.length > 0 && <div className="workspace-folder-divider">Folders</div>}
-            {folders.map((folder) => (
+            {folderTree.map((folder) => (
               <button
                 key={folder.id}
                 type="button"
                 className={`workspace-folder-link${activeFolder === folder.id ? ' is-active' : ''}`}
+                style={{ paddingLeft: 8 + folder.depth * 16 }}
                 onClick={() => setActiveFolder(folder.id)}
               >
                 <span>{folder.name}</span>
-                <span className="workspace-count">
-                  {files.filter((file) => file.folder_id === folder.id).length}
-                </span>
+                <span className="workspace-count">{nestedCount(folder.id)}</span>
               </button>
             ))}
           </aside>
         )}
 
-        <section className="workspace-main" style={share.scope === 'folder' ? { gridColumn: '1 / -1' } : undefined}>
+        <section className="workspace-main" style={!showFolderPanel ? { gridColumn: '1 / -1' } : undefined}>
           <div className="workspace-toolbar">
             <input
               value={search}
@@ -202,7 +215,27 @@ export default function SharedSpacePage() {
             />
           </div>
 
-          {visibleFiles.length === 0 ? (
+          {subfolders.length > 0 && (
+            <div className="workspace-doc-grid" style={{ marginBottom: 16 }}>
+              {subfolders.map((folder) => (
+                <button
+                  key={folder.id}
+                  type="button"
+                  className="workspace-doc-card"
+                  onClick={() => setActiveFolder(folder.id)}
+                  style={{ borderColor: colors.border, background: colors.cardBackground, color: 'inherit', textAlign: 'left', font: 'inherit', cursor: 'pointer' }}
+                >
+                  <span className="workspace-doc-title">📁 {folder.name}</span>
+                  <span className="workspace-doc-meta">
+                    <span className="workspace-pill">Folder</span>
+                    <span className="workspace-pill muted">{nestedCount(folder.id)} documents</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {visibleFiles.length === 0 && subfolders.length > 0 ? null : visibleFiles.length === 0 ? (
             <div className="workspace-empty" style={{ borderColor: colors.border, background: colors.cardBackground }}>
               <h2>No documents here</h2>
               <p>{search.trim() ? 'No matches for your search.' : 'Nothing has been added yet.'}</p>
@@ -219,7 +252,7 @@ export default function SharedSpacePage() {
                     {file.title || 'Untitled'}
                   </Link>
                   <div className="workspace-doc-meta">
-                    {share.scope === 'workspace' && (
+                    {showFolderPanel && (
                       <span className="workspace-pill">
                         {file.folder_id ? folderNames[file.folder_id] || 'Folder' : 'Unassigned'}
                       </span>

@@ -25,6 +25,8 @@ export async function shareMarkdown(options: {
   author?: string
   isPublic?: boolean
   listOnExplore?: boolean
+  /** Optional folder (must belong to the user) to save the document into. */
+  folderId?: string | null
 }) {
   const content = options.content.trim()
   if (!content) {
@@ -52,7 +54,7 @@ export async function shareMarkdown(options: {
     options.userId,
     expiresAt || undefined,
     storageTier,
-    undefined,
+    options.folderId || undefined,
     listOnExplore
   )
 

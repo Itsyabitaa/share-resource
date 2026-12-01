@@ -7,11 +7,14 @@ import { useSidebar } from '../lib/SidebarContext'
 import { canCreateFolder, folderLimitMessage } from '../lib/planLimits'
 import { alertMessage, confirmAction } from '../lib/swal'
 import ShareAccessDialog from './ShareAccessDialog'
+import { flattenTree } from '../lib/folderTree'
 
 export interface Folder {
   id: string
   name: string
   created_at: string
+  /** Folder this one lives inside; null/undefined = top level */
+  parent_id?: string | null
 }
 
 interface SidebarProps {
@@ -77,6 +80,30 @@ function IconShare({ size = 14 }: { size?: number }) {
       <circle cx="9" cy="8" r="3.25" stroke="currentColor" strokeWidth="1.75" />
       <path d="M3.5 19a5.5 5.5 0 0 1 11 0" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
       <path d="M18 8v6M15 11h6" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function IconFolderPlus({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M3 7a2 2 0 0 1 2-2h5l2 2h9a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" stroke="currentColor" strokeWidth="1.75" strokeLinejoin="round" />
+      <path d="M12 10.5v5M9.5 13h5" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function IconChevron({ open, size = 12 }: { open: boolean; size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      style={{ transform: open ? 'rotate(90deg)' : 'none', transition: 'transform 0.15s ease' }}
+    >
+      <path d="M9 6l6 6-6 6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
 }
@@ -214,6 +241,8 @@ export default function Sidebar({
   const [fileCounts, setFileCounts] = useState<Record<string, number>>({ all: 0, unassigned: 0 })
   const [isCreating, setIsCreating] = useState(false)
   const [newFolderName, setNewFolderName] = useState('')
+  const [createParentId, setCreateParentId] = useState<string | null>(null)
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState('')
   const [isAdmin, setIsAdmin] = useState(false)
@@ -319,7 +348,7 @@ export default function Sidebar({
       const res = await fetch(apiPath('/folders'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: newFolderName.trim() }),
+        body: JSON.stringify({ name: newFolderName.trim(), parentId: createParentId }),
       })
 
       const data = await res.json().catch(() => ({}))
@@ -327,6 +356,15 @@ export default function Sidebar({
       if (res.ok) {
         setNewFolderName('')
         setIsCreating(false)
+        if (createParentId) {
+          const parent = createParentId
+          setCollapsed((current) => {
+            const next = new Set(current)
+            next.delete(parent)
+            return next
+          })
+        }
+        setCreateParentId(null)
         await loadData()
         goWorkspace(data.folder.id)
         return
@@ -346,7 +384,7 @@ export default function Sidebar({
     if (!folder) return
     const ok = await confirmAction({
       title: 'Delete folder?',
-      text: `Delete "${folder.name}"? Documents inside will stay in your workspace.`,
+      text: `Delete "${folder.name}"? Its documents and subfolders move up one level, nothing is deleted.`,
       confirmText: 'Delete folder',
       danger: true,
       icon: 'warning',
@@ -505,7 +543,8 @@ export default function Sidebar({
                   void alertMessage({ text: folderLimitMessage(userPlan), icon: 'warning' })
                   return
                 }
-                setIsCreating((open) => !open)
+                setCreateParentId(null)
+                setIsCreating((open) => !(open && createParentId === null))
               }}
               title={canAddFolder ? 'New folder' : folderLimitMessage(userPlan)}
               aria-label="New folder"
@@ -515,6 +554,11 @@ export default function Sidebar({
             </button>
           </div>
 
+          {isCreating && createParentId && (
+            <p className="sidebar-empty" style={{ margin: '4px 10px 0' }}>
+              New folder inside “{folders.find((item) => item.id === createParentId)?.name || 'folder'}”
+            </p>
+          )}
           {isCreating && (
             <div className="sidebar-create">
               <input
@@ -526,6 +570,7 @@ export default function Sidebar({
                   if (e.key === 'Escape') {
                     setIsCreating(false)
                     setNewFolderName('')
+                    setCreateParentId(null)
                   }
                 }}
                 placeholder="Folder name"
@@ -541,13 +586,15 @@ export default function Sidebar({
             {folders.length === 0 ? (
               <p className="sidebar-empty">No folders yet</p>
             ) : (
-              folders.map((folder) => {
+              flattenTree(folders, { collapsed }).map((folder) => {
                 const isActive = activeKey === folder.id
                 const isRenaming = renamingId === folder.id
+                const isOpen = !collapsed.has(folder.id)
+                const indent = folder.depth * 14
 
                 if (isRenaming) {
                   return (
-                    <div key={folder.id} className="sidebar-folder-item is-renaming">
+                    <div key={folder.id} className="sidebar-folder-item is-renaming" style={{ marginLeft: indent }}>
                       <input
                         className="sidebar-rename-input"
                         value={renameValue}
@@ -564,8 +611,39 @@ export default function Sidebar({
                 }
 
                 return (
-                  <div key={folder.id} className={`sidebar-folder-item${isActive ? ' is-active' : ''}`}>
-                    <button type="button" className="sidebar-folder-main" onClick={() => goWorkspace(folder.id)}>
+                  <div
+                    key={folder.id}
+                    className={`sidebar-folder-item${isActive ? ' is-active' : ''}`}
+                    style={{ marginLeft: indent, gridTemplateColumns: '18px minmax(0, 1fr) auto' }}
+                  >
+                    {folder.hasChildren ? (
+                      <button
+                        type="button"
+                        className="sidebar-icon-btn"
+                        style={{ width: 18, minWidth: 18, padding: 0 }}
+                        aria-label={isOpen ? `Collapse ${folder.name}` : `Expand ${folder.name}`}
+                        aria-expanded={isOpen}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setCollapsed((current) => {
+                            const next = new Set(current)
+                            if (next.has(folder.id)) next.delete(folder.id)
+                            else next.add(folder.id)
+                            return next
+                          })
+                        }}
+                      >
+                        <IconChevron open={isOpen} />
+                      </button>
+                    ) : (
+                      <span aria-hidden="true" />
+                    )}
+                    <button
+                      type="button"
+                      className="sidebar-folder-main"
+                      style={{ paddingLeft: 4 }}
+                      onClick={() => goWorkspace(folder.id)}
+                    >
                       <span className="sidebar-folder-leading">
                         <IconFolder size={16} />
                         <span className="sidebar-folder-name">{folder.name}</span>
@@ -587,6 +665,24 @@ export default function Sidebar({
                           <IconPlus />
                         </button>
                       )}
+                      <button
+                        type="button"
+                        className="sidebar-icon-btn"
+                        title={canAddFolder ? 'New folder inside' : folderLimitMessage(userPlan)}
+                        aria-label={`New folder inside ${folder.name}`}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          if (!canAddFolder) {
+                            void alertMessage({ text: folderLimitMessage(userPlan), icon: 'warning' })
+                            return
+                          }
+                          setCreateParentId(folder.id)
+                          setNewFolderName('')
+                          setIsCreating(true)
+                        }}
+                      >
+                        <IconFolderPlus />
+                      </button>
                       <button
                         type="button"
                         className="sidebar-icon-btn"

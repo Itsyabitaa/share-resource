@@ -8,6 +8,7 @@ import type { Folder } from '../components/Sidebar'
 import { daysUntilExpiry } from '../lib/storagePolicy'
 import { confirmAction, promptInput } from '../lib/swal'
 import ShareAccessDialog from '../components/ShareAccessDialog'
+import { descendantIds, flattenTree, folderPath, indentLabel } from '../lib/folderTree'
 
 interface Doc {
   id: string
@@ -51,12 +52,19 @@ export default function WorkspacePage() {
   const [toast, setToast] = useState<string | null>(null)
   const [incomingShares, setIncomingShares] = useState<IncomingShare[]>([])
   const [shareTarget, setShareTarget] = useState<{ id: string; name: string } | null | undefined>(undefined)
+  const [movingFolder, setMovingFolder] = useState(false)
   const searchInputRef = useRef<HTMLInputElement>(null)
 
   const activeFolderId =
     typeof router.query.folder === 'string' ? router.query.folder : null
 
   const activeFolder = folders.find((folder) => folder.id === activeFolderId) || null
+  const folderTree = useMemo(() => flattenTree(folders), [folders])
+  const breadcrumb = useMemo(() => folderPath(folders, activeFolderId), [folders, activeFolderId])
+  const subfolders = useMemo(
+    () => folderTree.filter((folder) => (folder.parent_id || null) === (activeFolder?.id ?? '__none__')),
+    [folderTree, activeFolder]
+  )
 
   useEffect(() => {
     if (router.query.focusSearch === '1') {
@@ -113,6 +121,22 @@ export default function WorkspacePage() {
     return counts
   }, [files])
 
+  /** Documents in a folder including everything nested inside it. */
+  const nestedCount = useCallback(
+    (folderId: string) => {
+      const ids = descendantIds(folders, folderId)
+      return files.filter((file) => file.folder_id && ids.has(file.folder_id)).length
+    },
+    [folders, files]
+  )
+
+  /** Where the active folder may move: anywhere except itself or its own subfolders. */
+  const moveTargets = useMemo(() => {
+    if (!activeFolder) return []
+    const blocked = descendantIds(folders, activeFolder.id)
+    return folderTree.filter((folder) => !blocked.has(folder.id))
+  }, [activeFolder, folders, folderTree])
+
   const visibleFiles = useMemo(() => {
     let list = files
 
@@ -163,9 +187,9 @@ export default function WorkspacePage() {
     }
   }
 
-  const handleCreateFolder = async () => {
+  const handleCreateFolder = async (parent: Folder | null = null) => {
     const name = await promptInput({
-      title: 'New folder',
+      title: parent ? `New folder inside "${parent.name}"` : 'New folder',
       placeholder: 'Folder name',
       confirmText: 'Create',
     })
@@ -174,14 +198,35 @@ export default function WorkspacePage() {
     const res = await fetch(apiPath('/folders'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: name.trim() }),
+      body: JSON.stringify({ name: name.trim(), parentId: parent?.id ?? null }),
     })
 
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}))
+      setToast(data.error || 'Could not create folder')
+      return
+    }
+
+    const data = await res.json()
+    await loadData()
+    router.push(`${sitePath('/workspace')}?folder=${encodeURIComponent(data.folder.id)}`)
+    setToast('Folder created')
+  }
+
+  const handleMoveFolder = async (parentId: string | null) => {
+    if (!activeFolder) return
+    const res = await fetch(apiPath(`/folders/${activeFolder.id}`), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ parentId }),
+    })
+    const data = await res.json().catch(() => ({}))
+    setMovingFolder(false)
     if (res.ok) {
-      const data = await res.json()
-      await loadData()
-      router.push(`${sitePath('/workspace')}?folder=${encodeURIComponent(data.folder.id)}`)
-      setToast('Folder created')
+      loadData()
+      setToast('Folder moved')
+    } else {
+      setToast(data.error || 'Could not move folder')
     }
   }
 
@@ -210,7 +255,7 @@ export default function WorkspacePage() {
     if (!activeFolder) return
     const ok = await confirmAction({
       title: 'Delete folder?',
-      text: `Delete "${activeFolder.name}"? Documents inside will move to All files.`,
+      text: `Delete "${activeFolder.name}"? Its documents and subfolders move up one level, nothing is deleted.`,
       confirmText: 'Delete folder',
       danger: true,
       icon: 'warning',
@@ -241,7 +286,20 @@ export default function WorkspacePage() {
 
       <header className="workspace-header">
         <div>
-          <p className="composer-kicker">Workspace</p>
+          <p className="composer-kicker">
+            <Link href={sitePath('/workspace')} style={{ color: 'inherit' }}>Workspace</Link>
+            {breadcrumb.slice(0, -1).map((folder) => (
+              <span key={folder.id}>
+                {' / '}
+                <Link
+                  href={`${sitePath('/workspace')}?folder=${encodeURIComponent(folder.id)}`}
+                  style={{ color: 'inherit' }}
+                >
+                  {folder.name}
+                </Link>
+              </span>
+            ))}
+          </p>
           <h1 className="page-title">{breadcrumbLabel}</h1>
           <p className="page-subtitle">
             {visibleFiles.length} document{visibleFiles.length === 1 ? '' : 's'}
@@ -252,7 +310,7 @@ export default function WorkspacePage() {
           <Link href={sitePath('/')} className="header-btn primary">
             New document
           </Link>
-          <button type="button" className="header-btn" onClick={handleCreateFolder}>
+          <button type="button" className="header-btn" onClick={() => handleCreateFolder(null)}>
             New folder
           </button>
           <button type="button" className="header-btn" onClick={() => setShareTarget(null)}>
@@ -291,11 +349,12 @@ export default function WorkspacePage() {
           {folders.length === 0 ? (
             <p className="workspace-empty-hint">No folders yet. Create one to organize documents.</p>
           ) : (
-            folders.map((folder) => (
+            folderTree.map((folder) => (
               <button
                 key={folder.id}
                 type="button"
                 className={`workspace-folder-link${activeFolderId === folder.id ? ' is-active' : ''}`}
+                style={{ paddingLeft: 8 + folder.depth * 16 }}
                 onClick={() => router.push(`${sitePath('/workspace')}?folder=${encodeURIComponent(folder.id)}`)}
               >
                 <span>{folder.name}</span>
@@ -361,6 +420,12 @@ export default function WorkspacePage() {
               <button type="button" className="header-btn" onClick={handleDeleteFolder}>
                 Delete folder
               </button>
+              <button type="button" className="header-btn" onClick={() => handleCreateFolder(activeFolder)}>
+                New folder inside
+              </button>
+              <button type="button" className="header-btn" onClick={() => setMovingFolder((open) => !open)}>
+                Move folder
+              </button>
               <button
                 type="button"
                 className="header-btn"
@@ -374,6 +439,45 @@ export default function WorkspacePage() {
               >
                 Create here
               </Link>
+            </div>
+          )}
+
+          {activeFolder && movingFolder && (
+            <div className="workspace-move-row" style={{ marginBottom: 16 }}>
+              <select
+                defaultValue={activeFolder.parent_id || ''}
+                onChange={(e) => handleMoveFolder(e.target.value || null)}
+                className="workspace-sort"
+                style={{ width: '100%', borderColor: colors.border, background: colors.inputBackground, color: colors.text }}
+              >
+                <option value="">Top level (not inside any folder)</option>
+                {moveTargets.map((folder) => (
+                  <option key={folder.id} value={folder.id}>
+                    {indentLabel(folder.name, folder.depth)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {activeFolder && subfolders.length > 0 && (
+            <div className="workspace-doc-grid" style={{ marginBottom: 16 }}>
+              {subfolders.map((folder) => (
+                <Link
+                  key={folder.id}
+                  href={`${sitePath('/workspace')}?folder=${encodeURIComponent(folder.id)}`}
+                  className="workspace-doc-card"
+                  style={{ borderColor: colors.border, background: colors.cardBackground, textDecoration: 'none', color: 'inherit' }}
+                >
+                  <span className="workspace-doc-title">📁 {folder.name}</span>
+                  <div className="workspace-doc-meta">
+                    <span className="workspace-pill">Folder</span>
+                    <span className="workspace-pill muted">
+                      {nestedCount(folder.id)} document{nestedCount(folder.id) === 1 ? '' : 's'}
+                    </span>
+                  </div>
+                </Link>
+              ))}
             </div>
           )}
 
@@ -451,9 +555,9 @@ export default function WorkspacePage() {
                           }}
                         >
                           <option value="">Unassigned</option>
-                          {folders.map((folder) => (
+                          {folderTree.map((folder) => (
                             <option key={folder.id} value={folder.id}>
-                              {folder.name}
+                              {indentLabel(folder.name, folder.depth)}
                             </option>
                           ))}
                         </select>

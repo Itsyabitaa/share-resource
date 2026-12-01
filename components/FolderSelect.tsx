@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react'
 import { useSession } from '../lib/auth-client'
 import { Folder } from './Sidebar'
 import { useAppPaths } from '../lib/appPaths'
+import { flattenTree, indentLabel } from '../lib/folderTree'
 
 interface FolderSelectProps {
   activeFolderId: string | null
@@ -33,8 +34,8 @@ export default function FolderSelect({ activeFolderId, onChange }: FolderSelectP
         onChange={(e) => onChange(e.target.value || null)}
       >
         <option value="">All files</option>
-        {folders.map(folder => (
-          <option key={folder.id} value={folder.id}>{folder.name}</option>
+        {flattenTree(folders || []).map(folder => (
+          <option key={folder.id} value={folder.id}>{indentLabel(folder.name, folder.depth)}</option>
         ))}
       </select>
     </div>
