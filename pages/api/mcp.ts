@@ -94,7 +94,7 @@ const SHARE_WITH_PERSON_TOOL = {
 const FOLDER_LINK_TOOL = {
   name: 'mdnest_folder_link',
   description:
-    'Manage a folder's shareable link ("anyone with the link can view"). The link opens the folder, every subfolder, and every document inside, including private ones, without signing in. Use action "get" to read the current link, "enable" to create it, "reset" to replace it (the old link stops working), "disable" to turn it off. Only enable when the user asked for a link.',
+    'Manage the shareable link of a folder ("anyone with the link can view"). The link opens the folder, every subfolder, and every document inside, including private ones, without signing in. Use action "get" to read the current link, "enable" to create it, "reset" to replace it (the old link stops working), "disable" to turn it off. Only enable when the user asked for a link.',
   inputSchema: {
     type: 'object',
     properties: {
