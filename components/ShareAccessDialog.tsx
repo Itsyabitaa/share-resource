@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useTheme } from '../lib/ThemeContext'
 import { useAppPaths } from '../lib/appPaths'
 
@@ -173,14 +174,16 @@ export default function ShareAccessDialog({ open, onClose, folder }: Props) {
     }
   }
 
-  if (!open) return null
+  if (!open || typeof document === 'undefined') return null
 
   const title = folder ? `Share "${folder.name}"` : 'Share your workspace'
   const description = folder
     ? 'People you add can view every document in this folder, including private ones. Only you can edit.'
     : 'People you add can view every document in your workspace, including private ones. Only you can edit.'
 
-  return (
+  // Portal to <body>: the sidebar uses a CSS transform, which would otherwise
+  // trap this fixed overlay inside the sidebar's 260px.
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
@@ -202,6 +205,8 @@ export default function ShareAccessDialog({ open, onClose, folder }: Props) {
         style={{
           width: '100%',
           maxWidth: 580,
+          maxHeight: 'calc(100vh - 32px)',
+          overflowY: 'auto',
           background: colors.cardBackground,
           color: colors.text,
           border: `1px solid ${colors.border}`,
@@ -255,15 +260,16 @@ export default function ShareAccessDialog({ open, onClose, folder }: Props) {
               </button>
             </div>
             {linkToken && (
-              <div style={{ display: 'flex', gap: 8 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <input
                   readOnly
                   value={folderLink}
                   onFocus={(e) => e.currentTarget.select()}
                   className="workspace-search"
                   aria-label="Folder link"
-                  style={{ flex: 1, minWidth: 0, fontSize: '0.85rem', borderColor: colors.border, background: colors.inputBackground, color: colors.text }}
+                  style={{ width: '100%', minWidth: 0, fontSize: '0.85rem', borderColor: colors.border, background: colors.inputBackground, color: colors.text }}
                 />
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <button type="button" className="header-btn primary" onClick={copyFolderLink}>
                   {linkCopied ? 'Copied' : 'Copy'}
                 </button>
@@ -273,6 +279,7 @@ export default function ShareAccessDialog({ open, onClose, folder }: Props) {
                 <button type="button" className="header-btn" disabled={linkBusy} onClick={() => changeLink('reset')} title="Make a new link; the old one stops working">
                   Reset
                 </button>
+                </div>
               </div>
             )}
           </div>
@@ -358,5 +365,5 @@ export default function ShareAccessDialog({ open, onClose, folder }: Props) {
         </div>
       </div>
     </div>
-  )
+  , document.body)
 }
