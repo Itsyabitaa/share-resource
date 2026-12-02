@@ -21,3 +21,14 @@ md-nest folders can be nested (a folder inside a folder). The connector also has
 - `list_mdnest_shares` shows who has access to what. `revoke_mdnest_share` removes access.
 
 When you share with a person, reply with who now has access to what. If the result includes an invite link, pass it on: the person opens it while signed in with that email to get access.
+
+## Editing existing documents
+
+md-nest documents can be edited in place. Never re-upload a changed document as a new file: that creates a duplicate with a new link and breaks every link to the old one.
+
+- `list_mdnest_documents` finds documents and their ids. Filter with `folder_id` (`"none"` = not in a folder) and `search`.
+- `read_mdnest_document` returns the current markdown.
+- `update_mdnest_document` replaces the content and/or changes the title, folder (`"none"` removes it from its folder) or visibility. **The link stays the same**, so cross-links between documents (for example a START HERE index) keep working.
+- `delete_mdnest_document` permanently deletes a document. Use it only when the user asks, for example to remove duplicate copies.
+
+To revise a set of linked documents: list them, update each changed one in place, and leave the unchanged ones alone. Only publish new documents for pages that didn't exist before, then update the index to link to them.

@@ -14,6 +14,12 @@ import { flattenTree } from '../../lib/folderTree'
 import { inviteToShare } from '../../lib/shareInvites'
 import { folderLinkUrl, manageFolderLink } from '../../lib/folderLinks'
 import {
+  deleteOwnedDocument,
+  listOwnedDocuments,
+  readOwnedDocument,
+  updateOwnedDocument,
+} from '../../lib/documentOps'
+import {
   claimVerifiedInvites,
   deleteShare,
   getShareById,
@@ -125,8 +131,63 @@ const REVOKE_SHARE_TOOL = {
   },
 }
 
+const LIST_DOCUMENTS_TOOL = {
+  name: 'list_mdnest_documents',
+  description:
+    'List the user\u2019s own md-nest documents with their ids and links. Filter by folder_id (use "none" for documents not in any folder) and/or a title search. Use this to find a document before reading or updating it.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      folder_id: { type: 'string', description: 'Only documents directly in this folder. "none" = not in a folder.' },
+      search: { type: 'string', description: 'Case-insensitive text to match in titles' },
+    },
+  },
+}
+
+const READ_DOCUMENT_TOOL = {
+  name: 'read_mdnest_document',
+  description: 'Get the current markdown of one of the user\u2019s documents, so it can be revised.',
+  inputSchema: {
+    type: 'object',
+    properties: { document_id: { type: 'string', description: 'Id from list_mdnest_documents' } },
+    required: ['document_id'],
+  },
+}
+
+const UPDATE_DOCUMENT_TOOL = {
+  name: 'update_mdnest_document',
+  description:
+    'Edit one of the user\u2019s existing documents IN PLACE. The link stays the same, so anything pointing to it (other documents, shared folders, people who have it) keeps working. Prefer this over publishing a new copy when a document changes. Pass markdown to replace the whole content, and/or title, folder_id (move it; "none" removes it from its folder), is_public.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      document_id: { type: 'string', description: 'Id from list_mdnest_documents' },
+      markdown: { type: 'string', description: 'Full new markdown (replaces the old content)' },
+      title: { type: 'string', description: 'New title' },
+      folder_id: { type: 'string', description: 'Move into this folder; "none" = no folder' },
+      is_public: { type: 'boolean', description: 'Change who can open it with the link' },
+    },
+    required: ['document_id'],
+  },
+}
+
+const DELETE_DOCUMENT_TOOL = {
+  name: 'delete_mdnest_document',
+  description:
+    'Permanently delete one of the user\u2019s documents. Its link stops working. Only use when the user asked to delete it (for example, cleaning up duplicate copies).',
+  inputSchema: {
+    type: 'object',
+    properties: { document_id: { type: 'string', description: 'Id from list_mdnest_documents' } },
+    required: ['document_id'],
+  },
+}
+
 const TOOLS = [
   SHARE_TOOL,
+  LIST_DOCUMENTS_TOOL,
+  READ_DOCUMENT_TOOL,
+  UPDATE_DOCUMENT_TOOL,
+  DELETE_DOCUMENT_TOOL,
   LIST_FOLDERS_TOOL,
   CREATE_FOLDER_TOOL,
   SHARE_WITH_PERSON_TOOL,
@@ -191,6 +252,49 @@ async function runTool(
           ? 'This nest is private. Only you and people this folder is shared with can open it.'
           : 'This nest is private. Only you can open it.'
       return text(`${shared.url}\n${visibility}`)
+    }
+
+    case 'list_mdnest_documents': {
+      const rawFolder = str(args.folder_id)
+      const folderId = rawFolder === '' ? undefined : rawFolder === 'none' ? null : rawFolder
+      const docs = await listOwnedDocuments(userId, { folderId, search: str(args.search) || undefined })
+      if (!docs.length) return text('No matching documents.')
+      const lines = docs.map(
+        (doc) => `- ${doc.title} | id: ${doc.id} | ${doc.is_public ? 'public' : 'private'} | ${doc.url}`
+      )
+      return text(`${docs.length} document${docs.length === 1 ? '' : 's'}:\n${lines.join('\n')}`)
+    }
+
+    case 'read_mdnest_document': {
+      const doc = await readOwnedDocument(userId, str(args.document_id))
+      if (!doc) return toolError('Document not found (or not yours). Use list_mdnest_documents.')
+      return text(`Title: ${doc.title}\nLink: ${doc.url}\n\n${doc.content}`)
+    }
+
+    case 'update_mdnest_document': {
+      const limit = rateLimit(`mcp-update:${userId}`, 120, 15 * 60 * 1000)
+      if (!limit.ok) return toolError('Too many updates. Try again later.')
+      const rawFolder = args.folder_id
+      const folderId =
+        rawFolder === undefined || rawFolder === null || rawFolder === ''
+          ? undefined
+          : rawFolder === 'none'
+            ? null
+            : str(rawFolder)
+      const result = await updateOwnedDocument(userId, str(args.document_id), {
+        content: typeof args.markdown === 'string' ? args.markdown : undefined,
+        title: typeof args.title === 'string' ? args.title : undefined,
+        folderId,
+        isPublic: typeof args.is_public === 'boolean' ? args.is_public : undefined,
+      })
+      if ('error' in result) return toolError(result.error)
+      return text(`Updated "${result.title}" (${result.changed.join(', ')}). Same link as before:\n${result.url}`)
+    }
+
+    case 'delete_mdnest_document': {
+      const deleted = await deleteOwnedDocument(userId, str(args.document_id))
+      if (!deleted) return toolError('Document not found (or not yours).')
+      return text(`Deleted "${deleted.title}". Its link no longer works.`)
     }
 
     case 'list_mdnest_folders': {
@@ -341,7 +445,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(200).json(rpcResult(body.id, {
       protocolVersion: '2025-03-26',
       capabilities: { tools: { listChanged: false } },
-      serverInfo: { name: 'md-nest', version: '1.1.0' },
+      serverInfo: { name: 'md-nest', version: '1.2.0' },
     }))
   }
 
